@@ -1,0 +1,16 @@
+{
+  "title": {"text": "OughtGather 国际新闻 {time}", "img": ""},
+  "limit": 2,
+  "load_images": "Y",
+  "body": [
+    {"type": "rss", "title": "BBC World", "src": "https://feeds.bbci.co.uk/news/world/rss.xml", "keep_link": "Y", "metadata": {"limit": 3, "full_text": "Y", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "en"}},
+    {"type": "rss", "title": "The Guardian World", "src": "https://www.theguardian.com/world/rss", "keep_link": "Y", "metadata": {"limit": 2, "full_text": "N", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "en"}},
+    {"type": "rss", "title": "NPR News", "src": "https://feeds.npr.org/1001/rss.xml", "keep_link": "Y", "metadata": {"limit": 2, "full_text": "N", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "en"}},
+    {"type": "rss", "title": "Al Jazeera English", "src": "https://www.aljazeera.com/xml/rss/all.xml", "keep_link": "Y", "metadata": {"limit": 1, "full_text": "N", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "en"}},
+    {"type": "rss", "title": "Euronews English", "src": "https://www.euronews.com/rss", "keep_link": "Y", "metadata": {"limit": 1, "full_text": "N", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "en"}},
+    {"type": "rss", "title": "Le Monde Une", "src": "https://www.lemonde.fr/rss/une.xml", "keep_link": "Y", "metadata": {"limit": 3, "full_text": "N", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "fr"}},
+    {"type": "rss", "title": "France 24 Français", "src": "https://www.france24.com/fr/rss", "keep_link": "Y", "metadata": {"limit": 2, "full_text": "Y", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "fr"}},
+    {"type": "rss", "title": "RFI Français", "src": "https://www.rfi.fr/fr/rss", "keep_link": "Y", "metadata": {"limit": 2, "full_text": "Y", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "fr"}},
+    {"type": "rss", "title": "Africanews Français", "src": "https://fr.africanews.com/feed/rss", "keep_link": "Y", "metadata": {"limit": 2, "full_text": "Y", "text_news_priority": "Y", "accept_summary": "Y", "epub_language": "fr"}}
+  ]
+}
