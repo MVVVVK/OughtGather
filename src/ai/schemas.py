@@ -13,13 +13,13 @@ def validate_groups(data, short_to_real):
     if not isinstance(data, dict) or set(data) != {'groups'} or not isinstance(data.get('groups'), list):
         raise ValueError('invalid_groups_shape')
     seen, grouped = set(), []
-    if len(data['groups']) > len(short_to_real) // 2:
+    if len(data['groups']) > len(short_to_real):
         raise ValueError('too_many_groups')
     for group in data['groups']:
         if not isinstance(group, dict) or set(group) != {'members'}:
             raise ValueError('invalid_group_shape')
         members = group['members']
-        if not isinstance(members, list) or len(members) < 2:
+        if not isinstance(members, list) or not members:
             raise ValueError('invalid_group_size')
         restored = []
         for short in members:
