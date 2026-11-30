@@ -233,6 +233,11 @@ def run(candidates, client=None):
               'stage_api_calls': {'topic_grouping': 0, 'topic_audit': 0, 'topic_selection': 0}}
     if mode != 'shadow':
         return report
+    if not candidates:
+        report.update(status='ok', fallback_reason='no_permitted_candidates',
+                      topic_grouping_status='not_needed', topic_audit_status='not_needed',
+                      topic_selection_status='not_needed', duration=round(time.monotonic()-started, 3))
+        return report
     key = os.getenv('DEEPSEEK_API_KEY', '')
     if not key and client is None:
         report.update(status='unavailable', fallback_reason='missing_key', duration=round(time.monotonic()-started, 3))

@@ -102,11 +102,13 @@ def test_basic_mode_expands_candidates_without_committing_unselected(tmp_path, m
         result, _ = _fetch_source_task(source, tracker, 2)
     assert len(result.articles) == 5
     processed = process_results([result], tracker)
+    all_urls = [article.url for article in processed[0].articles]
     processed[0].articles = processed[0].articles[:3]
+    selected_urls = {article.url for article in processed[0].articles}
     mark_epub_articles(processed, tracker)
     key = tracker.make_source_key(source)
-    assert all(tracker.is_fetched(item(i)['link'], key) for i in range(3))
-    assert not tracker.is_fetched(item(3)['link'], key)
+    assert all(tracker.is_fetched(url, key) for url in selected_urls)
+    assert all(not tracker.is_fetched(url, key) for url in set(all_urls) - selected_urls)
 
 
 def test_external_denied_at_collection_even_if_reader_allowed(tmp_path):
@@ -202,3 +204,166 @@ def test_duplicate_url_suppressed_but_explicit_new_details_can_remain():
     urls = [a.url for r in chosen for a in r.articles]
     assert urls.count(original.url) == 1
     assert update.url in urls
+
+
+def test_empty_shadow_candidates_skip_provider_without_a_key(monkeypatch):
+    from src.ai.editor import run
+    monkeypatch.setenv('AI_EDITOR_MODE', 'shadow')
+    monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
+    client = MagicMock()
+    report = run([], client)
+    assert report['status'] == 'ok' and report['fallback_reason'] == 'no_permitted_candidates'
+    assert report['api_calls'] == 0
+    client.analyze_batch.assert_not_called()
+
+
+def test_missing_grants_warn_and_do_not_fetch(tmp_path, monkeypatch, capsys):
+    from src.main import main
+    from src.dedup.tracker import DedupTracker
+    source = src('Not authorized')
+    source.metadata.pop('permissions')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('FORMAL_EDITOR_MODE', 'legacy')
+    monkeypatch.setenv('AI_EDITOR_MODE', 'off')
+    monkeypatch.setenv('WEBDAV_ENABLED', 'false')
+    cfg = Config(TitleConfig('Test'), [source], limit=2)
+    with patch('src.main.load_config', return_value=cfg), \
+         patch('src.main.DedupTracker', return_value=DedupTracker(str(tmp_path/'history'))), \
+         patch('src.main.get_fetcher', side_effect=AssertionError('not authorized')), \
+         patch('src.main.EPUBGenerator') as epub:
+        main([])
+    assert '1 source(s) lack required permission' in capsys.readouterr().out
+    epub.assert_not_called()
+
+
+def test_basic_budget_bounds_full_text_attempts(tmp_path, monkeypatch):
+    from src.main import _fetch_source_task
+    from src.dedup.tracker import DedupTracker
+    from src.fetchers.rss_fetcher import RSSFetcher
+    from tests.test_rss_publication_dedup import item, feed
+    monkeypatch.setenv('FORMAL_EDITOR_MODE', 'basic')
+    source = src('BBC World')
+    source.metadata['full_text'] = 'Y'
+    entries = [item(i) for i in range(20)]
+    with patch.object(RSSFetcher, '_parse_feed', return_value=feed(entries)), \
+         patch.object(RSSFetcher, '_parse_entry', return_value=None) as parse:
+        _fetch_source_task(source, DedupTracker(str(tmp_path/'history')), 2)
+    assert parse.call_count == 8
+
+
+def test_culture_and_science_survive_without_political_keywords():
+    source = src('Other')
+    arts = article('Ancient languages rediscovered in museum archive',
+                   'Researchers examine a collection of historical documents and explain their meaning.', 'culture')
+    science = article('Astronomers map distant galaxies',
+                      'A scientific research team describes a new way to observe distant galaxies.', 'science')
+    chosen = flatten(select([FetchResult(source, [arts, science])], capacity=2, now=NOW))
+    assert set(chosen) == {arts.title, science.title}
+
+
+def test_basic_editor_failures_fall_back_to_original_source_quota(tmp_path, monkeypatch, capsys):
+    import pytest
+    from src.main import main
+    from src.dedup.tracker import DedupTracker
+    from src.fetchers.rss_fetcher import RSSFetcher
+    from tests.test_rss_publication_dedup import item, feed
+    for reason in ('exception', 'invalid_configuration'):
+        folder = tmp_path/reason
+        folder.mkdir()
+        monkeypatch.chdir(folder)
+        monkeypatch.setenv('FORMAL_EDITOR_MODE', 'basic')
+        monkeypatch.setenv('FORMAL_EDITOR_PRIORITIES', '{bad' if reason == 'invalid_configuration' else '{}')
+        monkeypatch.setenv('AI_EDITOR_MODE', 'off')
+        monkeypatch.setenv('WEBDAV_ENABLED', 'false')
+        source = src('BBC World')
+        source.metadata['limit'] = 2
+        source.metadata['full_text'] = 'N'
+        cfg = Config(TitleConfig('Test'), [source], limit=2)
+        entries = [item(i) for i in range(6)]
+        with patch('src.main.load_config', return_value=cfg), \
+             patch('src.main.DedupTracker', return_value=DedupTracker(str(folder/'history'))), \
+             patch.object(RSSFetcher, '_parse_feed', return_value=feed(entries)), \
+             patch('src.editorial.formal.select', side_effect=RuntimeError('private text')), \
+             patch('src.main.EPUBGenerator') as generator, patch('src.main.SMTPSender') as sender:
+            generator.return_value.generate.return_value = 'test.epub'
+            sender.return_value.send_epub.return_value = True
+            main([])
+        included = generator.return_value.generate.call_args.args[0][0].articles
+        assert [a.url for a in included] == [entries[0]['link'], entries[1]['link']]
+        assert 'fallback to legacy' in capsys.readouterr().out
+        sender.return_value.send_epub.assert_called_once()
+
+
+def test_simple_permission_bundle_and_explicit_legacy_deny():
+    source = src('Sample')
+    source.metadata['permissions'] = {'personal_use': True, 'automated_collection': True}
+    assert allowed(source, 'personal_reading', 'automated_collection', 'storage', 'rule_analysis')
+    assert not allowed(source, 'full_text_extraction') and not allowed(source, 'external_ai')
+    source.metadata['permissions']['storage'] = False
+    assert not allowed(source, 'storage')
+    source.metadata['permissions'] = {'personal_use': False, 'personal_reading': True, 'storage': True, 'rule_analysis': True}
+    assert not allowed(source, 'personal_reading', 'storage', 'rule_analysis')
+
+
+def test_migration_example_is_valid_but_does_not_grant_unknown_rights():
+    import json
+    from pathlib import Path
+    from src.config import _parse_config
+    data = json.loads(Path('docs/data/nine-sources-migration.json').read_text(encoding='utf-8'))
+    config = _parse_config(data)
+    assert len(config.body) == 9 and all(s.metadata['limit'] == 2 for s in config.body)
+    for source in config.body:
+        assert not allowed(source, 'personal_reading')
+        assert not allowed(source, 'automated_collection')
+        assert not allowed(source, 'full_text_extraction')
+        assert not allowed(source, 'external_ai')
+
+
+def test_recency_and_information_are_modest_tiebreakers():
+    from src.editorial.formal import make_row, score
+    source = src('Other')
+    recent = article('A community studies ancient languages', 'Researchers examine the history of words. ' * 12, 'recent')
+    recent.published_date = '2026-11-30T07:00:00+00:00'
+    old = article('A community studies ancient languages', 'Researchers examine words.', 'old')
+    old.published_date = '2026-11-20T07:00:00+00:00'
+    assert score(make_row(source, recent, 0), {}, NOW)[0] > score(make_row(source, old, 1), {}, NOW)[0]
+
+
+def test_preselection_failure_reverts_to_legacy_without_expanded_pool(tmp_path, monkeypatch, capsys):
+    from src.main import main
+    from src.dedup.tracker import DedupTracker
+    from src.fetchers.rss_fetcher import RSSFetcher
+    from tests.test_rss_publication_dedup import item, feed
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('FORMAL_EDITOR_MODE', 'basic')
+    monkeypatch.setenv('AI_EDITOR_MODE', 'off')
+    monkeypatch.setenv('WEBDAV_ENABLED', 'false')
+    source = src('BBC World')
+    source.metadata.update(limit=2, full_text='N')
+    cfg = Config(TitleConfig('Test'), [source], limit=2)
+    entries = [item(i) for i in range(6)]
+    with patch('src.main.load_config', return_value=cfg), \
+         patch('src.main.DedupTracker', return_value=DedupTracker(str(tmp_path/'history'))), \
+         patch.object(RSSFetcher, '_parse_feed', return_value=feed(entries)), \
+         patch('src.editorial.formal.preselect_candidates', side_effect=RuntimeError('sensitive text')), \
+         patch('src.main.EPUBGenerator') as generator, patch('src.main.SMTPSender') as sender:
+        generator.return_value.generate.return_value = 'test.epub'
+        sender.return_value.send_epub.return_value = True
+        main([])
+    included = generator.return_value.generate.call_args.args[0][0].articles
+    assert [a.url for a in included] == [entries[0]['link'], entries[1]['link']]
+    assert 'metadata_preselection_failed' in capsys.readouterr().out
+    sender.return_value.send_epub.assert_called_once()
+
+
+def test_basic_feed_failure_does_not_use_unbounded_single_phase(tmp_path, monkeypatch):
+    from src.main import _fetch_source_task
+    from src.dedup.tracker import DedupTracker
+    from src.fetchers.rss_fetcher import RSSFetcher
+    monkeypatch.setenv('FORMAL_EDITOR_MODE', 'basic')
+    source = src('No feed')
+    with patch.object(RSSFetcher, 'fetch_list', return_value=None), \
+         patch.object(RSSFetcher, 'fetch_with_retry', side_effect=AssertionError('unbounded fallback')) as retry:
+        result, _ = _fetch_source_task(source, DedupTracker(str(tmp_path/'history')), 2)
+    assert not result.success
+    retry.assert_not_called()
