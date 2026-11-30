@@ -359,6 +359,7 @@ def test_daily_failure_then_retry_same_epub_preserves_published_history(dav, tmp
          patch('src.main.SMTPSender', return_value=sender), \
          patch('src.delivery.service.WebDavUploader', return_value=uploader):
         generator.return_value.generate.return_value = str(book)
+        generator.return_value.publication_day = datetime.now().date()
         main([])
     assert json.loads((tmp_path / 'output/delivery-status.json').read_text())['webdav'] == 'failed'
     backup = tmp_path / 'output/delivery-retry.enc'

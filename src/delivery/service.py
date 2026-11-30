@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -42,10 +43,19 @@ def _write_private(path, data):
             os.unlink(tmp)
 
 
-def make_backup(epub_path, secret):
+def make_backup(epub_path, secret, publication_day=None):
     content = Path(epub_path).read_bytes()
     digest = hashlib.sha256(content).hexdigest()
-    edition = get_now().strftime('%Y-%m-%dT%H%M%S') + '-' + digest + '.epub'
+    now = get_now()
+    day = publication_day or now.date()
+    stamp = os.getenv('PUBLICATION_TIMESTAMP')
+    if stamp:
+        parsed = datetime.strptime(stamp, '%Y-%m-%dT%H%M%S')
+        if parsed.date() != day:
+            raise ValueError('Publication timestamp does not match publication day')
+    else:
+        stamp = day.isoformat() + now.strftime('T%H%M%S')
+    edition = stamp + '-' + digest + '.epub'
     payload = json.dumps({'edition': edition, 'sha256': digest, 'content': base64.b64encode(content).decode('ascii')}).encode('utf-8')
     salt, nonce = os.urandom(16), os.urandom(12)
     encrypted = MAGIC + salt + nonce + AESGCM(_key(secret, salt)).encrypt(nonce, payload, MAGIC)

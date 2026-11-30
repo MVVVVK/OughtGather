@@ -4,6 +4,10 @@ EPUB 生成器模块
 """
 
 import os
+import ipaddress
+import re
+from datetime import date
+from urllib.parse import urlsplit, quote
 from typing import List, Tuple, Dict, Optional, Union
 from ebooklib import ITEM_DOCUMENT, epub
 from bs4 import BeautifulSoup
@@ -38,6 +42,7 @@ class EPUBGenerator:
             config: 全局配置
         """
         self.config = config
+        self.publication_day = date.fromisoformat(os.environ["PUBLICATION_DAY"]) if os.getenv("PUBLICATION_DAY") else get_now().date()
         self.logger = get_logger()
         self.translator = EPUBTranslator()
         self.image_processor = ImageProcessor()
@@ -161,7 +166,7 @@ class EPUBGenerator:
         # 使用标准的 UUID，并确保每次生成的 ID 唯一
         import uuid
         book.set_identifier(str(uuid.uuid4()))
-        book.set_title(self.config.title.get_plain_text())
+        book.set_title(f"OughtGather 国际新闻 {self.publication_day.isoformat()}")
         # 使用 zh (匹配成功文件)
         book.set_language(self.translator.locale)
         book.add_author('Ought Gather')
@@ -487,10 +492,26 @@ class EPUBGenerator:
         # 添加正文（正文已经由 ContentProcessor 处理过，应该是安全的 HTML 片段）
         content_html += f"<div class='content'{article_attrs}>{article.content}</div>"
 
-        # 添加原文链接 (仅保留 http/https 的合法绝对链接)
-        if article.url and (article.url.startswith('http://') or article.url.startswith('https://')):
-            safe_url = html.escape(article.url)
-            content_html += f"<p class='link'{ui_attrs}>{self.translator('article.original_link')}: <a href='{safe_url}'>{safe_url}</a></p>"
+        # External article links must be absolute HTTP(S) URLs without credentials.
+        url = article.url or ""
+        try:
+            parsed = urlsplit(url)
+            host = parsed.hostname or ""
+            try:
+                public_host = ipaddress.ip_address(host).is_global
+            except ValueError:
+                labels = host.encode("idna").decode("ascii").rstrip(".").split(".")
+                public_host = (len(labels) >= 2 and all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", x) for x in labels)
+                               and labels[-1].lower() not in ("localhost", "local", "internal"))
+            valid = (public_host and not re.search(r"%(?:0[0-9a-f]|1[0-9a-f]|7f|5c)", url, re.I) and parsed.scheme.lower() in ("http", "https") and parsed.hostname
+                     and not parsed.username and not parsed.password and parsed.port != 0
+                     and not any(ord(c) < 32 or ord(c) == 127 or c == "\\" or c.isspace() for c in url))
+        except (ValueError, UnicodeError):
+            valid = False
+        if valid:
+            safe_url = html.escape(quote(url, safe=":/?#[]@!$&'()*+,;=%-._~"), quote=True)
+            label = "Lire l’article complet" if (language or "").lower().startswith("fr") else "Read the full article"
+            content_html += f'<p class="link"{article_attrs}><a href="{safe_url}" style="color: black; text-decoration: underline;">{label}</a></p>'
 
         content_html += """
 </body>
@@ -1164,7 +1185,7 @@ pre code {
         from src.utils.helpers import sanitize_filename
         title = self.config.title.get_plain_text()
         # 建议：如果还是失败，尝试将文件名改为纯英文/数字
-        filename = sanitize_filename(title) + ".epub"
+        filename = f"OughtGather_{self.publication_day.isoformat()}.epub"
 
         # 确保输出目录存在
         os.makedirs("output", exist_ok=True)

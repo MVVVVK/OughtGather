@@ -531,7 +531,7 @@ def main(argv=None):
             if not args.test_mode and os.getenv("WEBDAV_ENABLED", "false").lower() == "true":
                 from src.delivery.service import make_backup, backup_key, write_status
                 try:
-                    edition = make_backup(epub_path, backup_key())
+                    edition = make_backup(epub_path, backup_key(), epub_generator.publication_day)
                 except Exception:
                     backup_failed = True
                     logger.error("Encrypted delivery backup could not be created")

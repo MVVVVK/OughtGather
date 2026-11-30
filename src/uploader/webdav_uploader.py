@@ -222,6 +222,20 @@ class WebDavUploader:
                             except DeliveryError:
                                 self._recovery_status = 'failed'
                         raise
+                # A stable daily download survives archive retention. Never let an old
+                # retry replace an existing historical daily copy after cleanup.
+                day = edition[:10]
+                daily = self.base + '/OughtGather_' + day + '.epub'
+                daily_current = self._read(daily)
+                day_newest = max(n for n in names | {edition} if n[:10] == day)
+                daily_digest = hashlib.sha256(daily_current).hexdigest() if daily_current is not None else None
+                known_daily = any(n[:10] == day and n[-69:-5] == daily_digest for n in names)
+                if daily_current is None or (day_newest == edition and known_daily):
+                    daily_content = content if day_newest == edition else self._read(self.archive + '/' + quote(day_newest, safe=''))
+                    if daily_content is None or hashlib.sha256(daily_content).hexdigest() != day_newest[-69:-5]:
+                        raise DeliveryError('verification', 'Daily archive verification failed')
+                    if daily_current != daily_content:
+                        self._write_verified(daily, daily_content, overwrite=True)
                 cutoff = get_now().date() - timedelta(days=retention - 1)
                 cleanup_error = None
                 for name in names:

@@ -46,12 +46,16 @@ jobs:
     outputs:
       run: ${{ steps.decision.outputs.run }}
       day: ${{ steps.day.outputs.day }}
+      timestamp: ${{ steps.day.outputs.timestamp }}
     steps:
       - name: Determine publication day
         id: day
         env:
           TZ: Asia/Shanghai
-        run: echo "day=$(date +%F)" >> "$GITHUB_OUTPUT"
+        run: |
+          timestamp=$(date +%Y-%m-%dT%H%M%S)
+          echo "day=${timestamp:0:10}" >> "$GITHUB_OUTPUT"
+          echo "timestamp=$timestamp" >> "$GITHUB_OUTPUT"
       - name: Restore verified publication marker
         if: ${{ !inputs.test_mode }}
         id: marker
@@ -160,6 +164,8 @@ jobs:
 
       - name: Run Ought Gather
         env:
+          PUBLICATION_DAY: ${{ needs.publication-gate.outputs.day }}
+          PUBLICATION_TIMESTAMP: ${{ needs.publication-gate.outputs.timestamp }}
           EDITORIAL_BENCHMARK_ENABLED: ${{ vars.EDITORIAL_BENCHMARK_ENABLED }}
           EDITORIAL_BENCHMARK_PERMISSIONS: ${{ secrets.EDITORIAL_BENCHMARK_PERMISSIONS }}
           EDITORIAL_BENCHMARK_KEY: ${{ secrets.EDITORIAL_BENCHMARK_KEY }}
@@ -235,6 +241,7 @@ jobs:
         continue-on-error: true
         env:
           PUBLICATION_DAY: ${{ needs.publication-gate.outputs.day }}
+          PUBLICATION_TIMESTAMP: ${{ needs.publication-gate.outputs.timestamp }}
         run: |
           mkdir -p .publication-marker
           printf '%s\n' "$PUBLICATION_DAY" > .publication-marker/day
