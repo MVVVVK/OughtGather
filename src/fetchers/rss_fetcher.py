@@ -278,7 +278,8 @@ class RSSFetcher(BaseFetcher):
         raw_html = ""
         status = ""
         method = ""
-        if metadata.get("full_text", "N") == "Y":
+        from src.editorial.permissions import allowed
+        if metadata.get("full_text", "N") == "Y" and allowed(self.source, "full_text_extraction"):
             self._last_full_text_quality_reason = None
             extracted, raw_html = self._fetch_full_text(link)
             ok, reason, _ = inspect(extracted, full=True)
@@ -295,7 +296,8 @@ class RSSFetcher(BaseFetcher):
         else:
             reasons.append("web:disabled")
 
-        rss_content = entry.get("content", [])
+        # Embedded full text is subject to the same independent permission.
+        rss_content = entry.get("content", []) if allowed(self.source, "full_text_extraction") else []
         rss_content = rss_content[0].get("value", "") if rss_content else ""
         if not content and rss_content:
             ok, reason, _ = inspect(rss_content, full=True)

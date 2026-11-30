@@ -538,3 +538,8 @@ def test_main_raw_counts_isolation(
     assert "rss2" in rows[1][2]
     assert rows[1][4] == 1  # Raw count
     assert rows[1][5] == 0  # New count
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

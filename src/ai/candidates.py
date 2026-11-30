@@ -31,6 +31,7 @@ class CandidateCollector:
             entry = candidate.get('_entry') or {}
             candidate_id = sha256((str(source_key or source) + '\0' + url).encode('utf-8')).hexdigest()
             entries.append({'candidate_id': candidate_id,
+                            'source_id': sha256(str(source_key or source).encode('utf-8')).hexdigest(),
                             'title': _plain(candidate.get('title'), 500),
                             'source': _plain(source, 200),
                             'language': next((value for value in (_plain(x, 20) for x in (entry.get('language'), feed_language, source_language)) if value), 'unknown'),

@@ -145,7 +145,20 @@ def _fetch_source_task(
     fetcher = None
     result = None
     try:
-        fetcher = get_fetcher(source, global_limit=global_limit)
+        from src.editorial.permissions import allowed
+        if not allowed(source, "personal_reading", "automated_collection", "storage", "rule_analysis"):
+            logger.warning("Source omitted: required use permissions are not explicitly granted")
+            raise PermissionError("source_permission_denied")
+        # Non-RSS plugins do not declare their internal acquisition/model stages;
+        # conservatively require every capability before invoking them.
+        if source.type != "rss" and not allowed(source, "full_text_extraction", "local_model", "external_ai"):
+            raise PermissionError("source_permission_denied")
+        fetch_source = copy.deepcopy(source)
+        if not allowed(source, "full_text_extraction"):
+            fetch_source.metadata["full_text"] = "N"
+        if os.getenv("FORMAL_EDITOR_MODE", "legacy") == "basic" and source.type == "rss":
+            fetch_source.metadata["limit"] = 18
+        fetcher = get_fetcher(fetch_source, global_limit=global_limit)
         snapshot_staged = False
 
         if fetcher.supports_two_phase:
@@ -206,7 +219,7 @@ def _fetch_source_task(
                         f"[两阶段(无去重)] {source.type} | {truncate_url(source.src, 40)}: "
                         f"{len(to_fetch)}/{len(candidates)} 篇待抓取"
                     )
-                if collector is not None and source.type == "rss":
+                if collector is not None and source.type == "rss" and allowed(source, "external_ai"):
                     try:
                         from urllib.parse import urlsplit
                         label = source.title or urlsplit(source.src).hostname or "RSS"
@@ -222,6 +235,7 @@ def _fetch_source_task(
         else:
             result = fetcher.fetch_with_retry()
 
+        result.source = source
         if getattr(fetcher, "dedup_strategy", None) == "published":
             result.source_stats["commit_on_epub"] = True
         if (fetcher.dedup_enabled and getattr(fetcher, "dedup_strategy", None) != "published"
@@ -229,6 +243,8 @@ def _fetch_source_task(
             tracker.stage_source_snapshot(
                 tracker.make_source_key(source), [article.url for article in result.articles]
             )
+    except PermissionError:
+        result = FetchResult(source=source, articles=[], success=True)
     except Exception as e:
         logger.exception(f"抓取异常失败 {source.src}: {e}")
         result = FetchResult(source=source, articles=[], success=False, error=str(e))
@@ -433,6 +449,11 @@ def main(argv=None):
         log_stage(1, 5, "加载配置与初始化去重追踪器")
         config = load_config(args.config)
         logger.info(f"成功加载 {len(config.body)} 个内容源配置")
+        editor_mode = os.getenv("FORMAL_EDITOR_MODE", "legacy")
+        if editor_mode not in ("legacy", "basic"):
+            raise ValueError("Unknown formal editor mode")
+        if editor_mode == "basic" and any(s.type != "rss" for s in config.body):
+            raise ValueError("Basic formal editor currently supports RSS sources only")
         if args.test_mode:
             import tempfile
             test_dir = tempfile.TemporaryDirectory(prefix="oughtgather-test-")
@@ -448,6 +469,11 @@ def main(argv=None):
         # ------------------------------------------------------------------
         if args.fresh_start:
             log_stage(2, 5, "执行 Fresh Start 全量标记去重记录")
+            from src.editorial.permissions import allowed
+            if any(not allowed(source, "personal_reading", "automated_collection", "storage", "rule_analysis")
+                   or (source.type != "rss" and not allowed(source, "full_text_extraction", "local_model", "external_ai"))
+                   for source in config.body):
+                raise RuntimeError("Fresh Start denied: source permissions missing")
             tracker.clear(persist=False)
 
             fresh_results = _run_parallel_tasks(
@@ -511,6 +537,22 @@ def main(argv=None):
         log_stage(3, 5, "去重与内容过滤处理")
         processed_results = process_results(results, tracker)
         record_article_failures(processed_results, tracker)
+        editor_mode = os.getenv("FORMAL_EDITOR_MODE", "legacy")
+        if editor_mode == "basic":
+            from src.editorial.formal import select
+            import json
+            try:
+                import math
+                priorities = json.loads(os.getenv("FORMAL_EDITOR_PRIORITIES") or '{"BBC World":1,"The Guardian World":1,"Le Monde Une":1}')
+                if not isinstance(priorities, dict) or any(type(v) not in (int, float) or not math.isfinite(v) for v in priorities.values()):
+                    raise ValueError("invalid priorities")
+                processed_results = select(processed_results, priorities, capacity=18)
+            except Exception:
+                # Never silently publish unselected content after an editor failure.
+                logger.error("Formal editor failed; publication skipped")
+                processed_results = []
+        elif editor_mode != "legacy":
+            raise ValueError("Unknown formal editor mode")
 
         # Write both reports before EPUB generation or delivery.
         from src.quality_report import write_quality_reports

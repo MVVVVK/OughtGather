@@ -210,3 +210,8 @@ class TestFreshStartAndSnapshotCandidates:
         )
         mock_tracker.mark_as_fetched.assert_not_called()
         mock_tracker.save.assert_called_once()
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

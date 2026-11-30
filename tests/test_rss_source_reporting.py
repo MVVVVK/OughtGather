@@ -152,3 +152,8 @@ def test_normal_run_tracks_only_published_articles(tmp_path):
     key = tracker.make_source_key(source)
     assert reloaded.is_fetched(items[0]['link'], key)
     assert not reloaded.is_fetched(items[1]['link'], key)
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

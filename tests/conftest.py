@@ -234,3 +234,20 @@ def mock_cover_generator_network(monkeypatch):
 
     monkeypatch.setattr(CoverGenerator, "_fetch_bing_wallpaper", mock_fetch_bing_wallpaper)
     monkeypatch.setattr(CoverGenerator, "_download_image", mock_download_image)
+
+@pytest.fixture
+def synthetic_source_permissions(monkeypatch):
+    """Existing mocked pipeline tests use explicitly authorized synthetic sources.
+
+    Production defaults remain deny; tests for absent/revoked grants do not use
+    this fixture. This does not authorize any live publisher.
+    """
+    original = ContentSource.__post_init__
+    def authorized_fixture(source):
+        original(source)
+        source.metadata.setdefault('permissions', {
+            'personal_reading': True, 'automated_collection': True,
+            'full_text_extraction': True, 'storage': True, 'rule_analysis': True,
+            'local_model': True, 'external_ai': True,
+        })
+    monkeypatch.setattr(ContentSource, '__post_init__', authorized_fixture)

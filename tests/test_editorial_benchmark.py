@@ -368,3 +368,8 @@ def test_stage_encryption_failure_does_not_block_publication(tmp_path, monkeypat
         main([])
         generator.return_value.generate.assert_called_once(); sender.return_value.send_epub.assert_called_once()
     assert (tmp_path / 'history').is_file() and not (tmp_path / 'output/.benchmark-stage.enc').exists()
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

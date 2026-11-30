@@ -604,3 +604,8 @@ def test_ambiguous_207_never_creates_directory_or_touches_latest(tmp_path):
     assert uploader.last_error == 'remote' and 'PROPFIND' in uploader.last_result['error_detail']
     assert not any(method in ('MKCOL', 'PUT', 'MOVE', 'DELETE') for method, _ in fake.calls)
     assert fake.files['/dav/DailyWorldBriefing/latest.epub'] == b'old'
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

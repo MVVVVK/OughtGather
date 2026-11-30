@@ -670,3 +670,8 @@ class TestEpubcheckValidation:
             )
         finally:
             os.remove(epub_path)
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

@@ -102,3 +102,8 @@ def test_workflows_use_matching_unique_cache_keys_and_isolate_test_mode():
     assert 'actions/cache/restore@v5' in daily and 'actions/cache/save@v5' in daily
     assert 'success() && !inputs.test_mode' in daily
     assert 'actions/cache/save@v5' in fresh
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

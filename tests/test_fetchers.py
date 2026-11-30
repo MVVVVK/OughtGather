@@ -1287,3 +1287,8 @@ class TestFetcherPlugins:
         from src.fetchers.base import _registry
         if "dummy_custom" in _registry:
             del _registry["dummy_custom"]
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')
