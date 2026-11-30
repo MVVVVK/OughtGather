@@ -290,7 +290,9 @@ def test_basic_editor_failures_fall_back_to_original_source_quota(tmp_path, monk
             main([])
         included = generator.return_value.generate.call_args.args[0][0].articles
         assert [a.url for a in included] == [entries[0]['link'], entries[1]['link']]
-        assert 'fallback to legacy' in capsys.readouterr().out
+        output = capsys.readouterr().out
+        assert 'fallback to legacy' in output
+        assert ('invalid_editor_configuration' if reason == 'invalid_configuration' else 'editor_error') in output
         sender.return_value.send_epub.assert_called_once()
 
 
@@ -367,3 +369,21 @@ def test_basic_feed_failure_does_not_use_unbounded_single_phase(tmp_path, monkey
         result, _ = _fetch_source_task(source, DedupTracker(str(tmp_path/'history')), 2)
     assert not result.success
     retry.assert_not_called()
+
+
+def test_sport_penalty_is_soft_without_region_quota():
+    source = src('BBC World')
+    sport = article('Tennis championship final', 'A detailed account of a match. ' * 30, 'sports')
+    sport.published_date = '2026-11-30T07:00:00+00:00'
+    chosen = flatten(select([FetchResult(source, [sport])], {'BBC World': 1}, capacity=1, now=NOW))
+    assert chosen == [sport.title]
+
+
+def test_preselection_limits_metadata_window_and_attempts():
+    from src.editorial.formal import preselect_candidates
+    source = src('BBC World')
+    candidates = [{'url':f'https://example.test/{i}', 'title':f'Neutral story {i}',
+                   '_entry':{'summary':'A short description'}, 'published':''} for i in range(70)]
+    selected = preselect_candidates(source, candidates, max_attempts=8, now=NOW)
+    assert len(selected) == 8
+    assert all(int(c['url'].rsplit('/', 1)[-1]) < 50 for c in selected)

@@ -24,9 +24,11 @@ NEWS = re.compile(r'\b(election|élection|president|président|government|gouver
 
 def make_row(source, article, index):
     text = BeautifulSoup(article.content or '', 'html.parser').get_text(' ', strip=True)
+    language = (source.metadata or {}).get('epub_language')
+    language = language if isinstance(language, str) and language else 'unknown'
     return {'candidate_id': sha256((source.src+'\0'+article.url+'\0'+str(index)).encode()).hexdigest(),
             'source': source.title or source.src, 'url': article.url,
-            'language': (source.metadata or {}).get('epub_language', 'unknown'),
+            'language': language,
             'published_at': article.published_date, 'title': article.title,
             'excerpt': text[:600], 'excerpt_permitted': True,
             'article': article, 'source_obj': source}
@@ -55,7 +57,7 @@ def score(row, priorities, now=None):
     f = features(row); text = f['text']; sport = bool(SPORT.search(text)); public = bool(PUBLIC.search(text))
     importance = len(impact_evidence(row))*2 + (2 if NEWS.search(text) else 0)
     culture = bool(CULTURE.search(text))
-    value = 0.35 + importance + (2 if public else 0) + (1 if culture else 0) - (3 if sport and not public and not culture else 0) - (2 if TRIVIAL.search(text) and not public and not culture else 0)
+    value = 0.35 + importance + (2 if public else 0) + (1 if culture else 0) - (1.4 if sport and not public and not culture else 0) - (2 if TRIVIAL.search(text) and not public and not culture else 0)
     # A small bounded source preference cannot turn a trivial story into a major one.
     priority = priorities.get(row['source'], 0)
     language_bonus = 0.15 if row['language'].lower().startswith(('en', 'fr')) else 0
