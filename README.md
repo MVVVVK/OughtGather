@@ -180,7 +180,7 @@ on:
 | `WEBDAV_ENABLED` | 设置为 `true` 以启用 WebDAV 上传 |
 | `WEBDAV_PASSWORD` | WebDAV 密码 |
 | `WEBDAV_REMOTE_PATH` | 远程存储路径，默认 `/` |
-| `WEBDAV_RETENTION_DAYS` | 归档保留天数，默认 30 |
+| `WEBDAV_RETENTION_DAYS` | 日期日报及归档保留的北京时间自然日数，默认 3 |
 | `WEBDAV_URL` | WebDAV 服务器地址 |
 | `WEBDAV_USERNAME` | WebDAV 用户名 |
 
