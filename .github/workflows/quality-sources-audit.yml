@@ -1,0 +1,29 @@
+name: Public RSS source audit
+on:
+  pull_request:
+    paths:
+      - 'docs/data/quality_sources_2026-11.json'
+      - '.github/workflows/quality-sources-audit.yml'
+permissions:
+  contents: read
+jobs:
+  public-rss:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install public feed diagnostics dependencies
+        run: python -m pip install 'feedparser>=6,<7' 'httpx>=0.25,<1'
+      - name: Sample public feeds without credentials
+        run: python scripts/rss_diagnostics/rss_probe.py docs/data/quality_sources_2026-11.json rss-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rss-quality-audit
+          path: rss-audit.json
+          retention-days: 7
