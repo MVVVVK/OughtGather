@@ -97,9 +97,12 @@ def test_200_global_grouping_and_unique_representatives():
     {'groups':[{'members':['c001','c999']}]},
     {'groups':[{'members':['c001','c001']}]},
     {'groups':[{'members':['c001','c002']},{'members':['c002','c003']}]},
-    {'groups':[{'members':['c001']}]},
+    {'groups':[{'members':[]}]},
+    {'groups':[{'members':'c001'}]},
+    {'groups':[{'members':[42]}]},
+    {'groups':[{'members':['c001']},{'members':['c001','c002']}]},
 ])
-def test_group_validation_rejects_unknown_duplicate_overlap_and_singleton(bad):
+def test_group_validation_rejects_unknown_duplicate_overlap_empty_and_invalid_types(bad):
     with pytest.raises(ValueError):
         validate_groups(bad, {'c001':'a','c002':'b','c003':'c'})
 
@@ -168,7 +171,7 @@ def test_single_call_budget_never_runs_selection(monkeypatch):
 def test_request_schema_closed_and_no_old_scores():
     group = grouping_schema(['c001','c002'])
     assert group['additionalProperties'] is False
-    assert group['properties']['groups']['items']['properties']['members']['minItems'] == 2
+    assert group['properties']['groups']['items']['properties']['members']['minItems'] == 1
     schema = selection_schema(['g001'],['c001','c002'])
     assert schema['additionalProperties'] is False and schema['properties']['selections']['maxItems'] == 16
     assert 'importance' not in json.dumps(group) and 'personal_fit' not in json.dumps(schema)
@@ -376,3 +379,96 @@ def test_provider_input_scrubs_urls_and_hashes_from_snippets_and_profile(monkeyp
         return httpx.Response(200,json=response(data))
     report=run(source,client_for(handler))
     assert report['status']=='ok' and report['api_calls']==2
+
+
+def test_singleton_groups_and_omissions_form_complete_disjoint_partition():
+    ids = {'c001': 'a', 'c002': 'b', 'c003': 'c', 'c004': 'd', 'c005': 'e'}
+    groups = validate_groups({'groups': [{'members': ['c001']},
+                                        {'members': ['c002', 'c003']},
+                                        {'members': ['c004']}]}, ids)
+    assert {tuple(g['members']) for g in groups} == {('a',), ('b', 'c'), ('d',), ('e',)}
+    assert sum(len(g['members']) for g in groups) == len(ids)
+    # Explicit and omitted singletons are identical to downstream consumers.
+    assert groups == validate_groups({'groups': [{'members': ['c002', 'c003']}]}, ids)
+
+
+def test_singleton_groups_can_outnumber_half_of_candidates():
+    ids = {'c001': 'a', 'c002': 'b', 'c003': 'c'}
+    groups = validate_groups({'groups': [{'members': ['c001']},
+                                        {'members': ['c002']},
+                                        {'members': ['c003']}]}, ids)
+    assert {tuple(g['members']) for g in groups} == {('a',), ('b',), ('c',)}
+
+
+def test_mocked_singleton_response_reaches_selection_without_retry():
+    source = samples(5)
+    calls = []
+    def handler(request):
+        payload = json.loads(request.content)
+        name = payload['text']['format']['name']
+        calls.append(name)
+        if name == 'topic_grouping':
+            schema = payload['text']['format']['schema']
+            assert schema['properties']['groups']['items']['properties']['members']['minItems'] == 1
+            assert 'one-member group' in payload['instructions'].lower()
+            data = {'groups': [{'members': ['c001']}, {'members': ['c002']},
+                               {'members': ['c003']}, {'members': ['c004']}]}
+        else:
+            assert name == 'topic_selection'
+            groups = json.loads(payload['input'])['groups']
+            assert len(groups) == 5
+            assert {c['candidate_id'] for group in groups for c in group['candidates']} == {f'c{i:03}' for i in range(1, 6)}
+            data = {'selections': []}
+        return httpx.Response(200, json=response(data))
+    report = run(source, client_for(handler))
+    assert calls == ['topic_grouping', 'topic_selection']
+    assert report['status'] == 'ok' and not report['retry_attempted']
+    assert report['api_calls'] == 2 and report['topic_audit_status'] == 'not_needed'
+    members = [m['candidate_id'] for g in report['topic_groups'] for m in g['members']]
+    assert len(members) == len(set(members)) == 5
+    assert set(members) == {c['candidate_id'] for c in source}
+
+
+def test_mocked_mixed_groups_include_singletons_through_audit_and_selection():
+    source = samples(5)
+    calls = []
+    def handler(request):
+        payload = json.loads(request.content)
+        name = payload['text']['format']['name']
+        data = json.loads(payload['input'])
+        calls.append(name)
+        if name == 'topic_grouping':
+            result = {'groups': [{'members': ['c001', 'c002']}, {'members': ['c003']}]}
+        elif name == 'topic_audit':
+            assert len(data['groups']) == 1
+            assert len(data['groups'][0]['candidates']) == 2
+            result = {'splits': []}
+        else:
+            assert name == 'topic_selection' and len(data['groups']) == 4
+            ids = [c['candidate_id'] for g in data['groups'] for c in g['candidates']]
+            assert len(ids) == len(set(ids)) == 5
+            result = {'selections': []}
+        return httpx.Response(200, json=response(result))
+    report = run(source, client_for(handler))
+    assert calls == ['topic_grouping', 'topic_audit', 'topic_selection']
+    assert report['status'] == 'ok' and report['api_calls'] == 3
+    assert sorted(len(g['members']) for g in report['topic_groups']) == [1, 1, 1, 2]
+
+
+@pytest.mark.parametrize(('bad', 'category'), [
+    ({'groups': [{'members': []}]}, 'invalid_group_size'),
+    ({'groups': [{'members': 1}]}, 'invalid_group_size'),
+    ({'groups': [{'members': ['c999']}]}, 'unknown_candidate_id'),
+    ({'groups': [{'members': ['c001']}, {'members': ['c001']}]}, 'duplicate_candidate_id'),
+])
+def test_mocked_invalid_groups_still_degrade_after_existing_retry(bad, category):
+    calls = []
+    def handler(request):
+        calls.append(json.loads(request.content)['text']['format']['name'])
+        return httpx.Response(200, json=response(bad))
+    report = run(samples(5), client_for(handler))
+    assert calls == ['topic_grouping', 'topic_grouping']
+    assert report['status'] == 'degraded' and report['fallback_reason'] == 'invalid_model_output'
+    assert report['validation_error_category'] == category
+    assert report['retry_blocked_reason'] == 'retry_limit' and report['api_calls'] == 2
+    assert report['topic_groups'] == [] and report['ai_recommended'] == []

@@ -274,3 +274,8 @@ def test_duplicate_feed_urls_do_not_use_quota_or_publish_twice(tmp_path):
     result = gather(source, tracker, [item(1), item(1), item(2)])
     assert [a.title for a in result.articles] == ['Article 1', 'Article 2']
     assert any(row['reason'] == 'duplicate_candidate' for row in result.quality_report)
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

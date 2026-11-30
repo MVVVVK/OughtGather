@@ -81,7 +81,7 @@ def test_excerpt_counts_handle_empty_and_failed_attempts():
         name = payload['text']['format']['name']
         calls.append(name)
         if name == 'topic_grouping':
-            result = {'groups': [{'members': ['c001']}]} if calls.count(name) == 1 else {'groups': []}
+            result = {'groups': [{'members': []}]} if calls.count(name) == 1 else {'groups': []}
         else:
             result = {'selections': []}
         return httpx.Response(200, json=response(result, 100, 100))
@@ -108,7 +108,7 @@ def test_200_invalid_first_response_retries_and_reserves_selection():
         if name == 'topic_grouping':
             assert len(data['candidates']) == 200
             if len(calls) == 1:
-                return httpx.Response(200, json=response({'groups':[{'members':['c001']}]}, 22127, 337))
+                return httpx.Response(200, json=response({'groups':[{'members':[]}]}, 22127, 337))
             return httpx.Response(200, json=response({'groups':[]}, 21000, 300))
         assert sum(len(group['candidates']) for group in data['groups']) == 200
         group = data['groups'][0]
@@ -134,7 +134,7 @@ def test_actual_output_limit_preserves_completed_validation_failure(monkeypatch)
     calls = []
     def handler(request):
         calls.append(1)
-        return httpx.Response(200, json=response({'groups':[{'members':['c001']}]}, 22127, 4000))
+        return httpx.Response(200, json=response({'groups':[{'members':[]}]}, 22127, 4000))
     report = run(samples(200), client(handler))
     assert len(calls) == 1 and report['status'] == 'degraded'
     assert report['fallback_reason'] == 'budget_exhausted' and report['failed_stage'] == 'topic_grouping'
@@ -211,7 +211,7 @@ def test_call_limit_preserves_first_validation_failure(monkeypatch):
     calls = []
     def handler(request):
         calls.append(1)
-        return httpx.Response(200, json=response({'groups':[{'members':['c001']}]}, 100, 100))
+        return httpx.Response(200, json=response({'groups':[{'members':[]}]}, 100, 100))
     report = run(samples(2), client(handler))
     assert len(calls) == 1 and report['fallback_reason'] == 'budget_exhausted'
     assert report['last_attempt_error_category'] == 'local_validation' and report['last_response_status'] == 'completed'

@@ -144,3 +144,8 @@ def test_extraction_failure_reason_is_preserved_in_report():
         result = f.fetch_items([rss_item()])
     assert result.quality_report[0]['status'] == 'summary'
     assert 'web:truncated_content' in result.quality_report[0]['reason']
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

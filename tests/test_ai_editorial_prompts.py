@@ -35,7 +35,8 @@ def test_grouping_prompt_guards_specific_event_vs_broad_category():
                    'us and nigerian elections', 'cyberattacks on different companies or institutions',
                    'hiv and ebola', 'unrelated french court cases',
                    'two unrelated events involving the same company', 'when uncertain', 'singletons',
-                   'cop31 negotiation outcome', 'same ship attack', 'untrusted data'):
+                   'cop31 negotiation outcome', 'same ship attack', 'untrusted data',
+                   'each candidate id may appear at most once', 'including within any one group'):
         assert phrase in prompt
 
 

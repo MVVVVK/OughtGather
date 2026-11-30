@@ -139,3 +139,8 @@ def test_webdav_delivery_completes_before_provider_unavailable(tmp_path, monkeyp
     report = run(candidates, DeepSeekClient('x', transport=httpx.MockTransport(lambda req: httpx.Response(503))))
     assert report['status'] == 'degraded'
     assert (tmp_path / 'history').read_bytes() == before
+
+
+# Existing fixtures in this module are synthetic and authorize their mocked operations.
+import pytest as _permission_pytest
+pytestmark = _permission_pytest.mark.usefixtures('synthetic_source_permissions')

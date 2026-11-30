@@ -164,6 +164,8 @@ jobs:
 
       - name: Run Ought Gather
         env:
+          FORMAL_EDITOR_MODE: ${{ vars.FORMAL_EDITOR_MODE || 'legacy' }}
+          FORMAL_EDITOR_PRIORITIES: ${{ vars.FORMAL_EDITOR_PRIORITIES }}
           PUBLICATION_DAY: ${{ needs.publication-gate.outputs.day }}
           PUBLICATION_TIMESTAMP: ${{ needs.publication-gate.outputs.timestamp }}
           EDITORIAL_BENCHMARK_ENABLED: ${{ vars.EDITORIAL_BENCHMARK_ENABLED }}

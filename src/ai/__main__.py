@@ -9,6 +9,14 @@ def main():
     path = Path('output/.ai-candidates.json')
     try:
         candidates = json.loads(path.read_text(encoding='utf8'))
+        # Re-evaluate current source grants immediately before any provider call.
+        from src.config import load_config
+        from src.editorial.permissions import external_source_ids
+        try:
+            permitted = external_source_ids(load_config())
+        except Exception:
+            permitted = set()
+        candidates = [c for c in candidates if isinstance(c, dict) and c.get('source_id') in permitted]
         report = run(candidates)
     except Exception:
         report = {'mode': os.getenv('AI_EDITOR_MODE', 'off'), 'status': 'degraded',

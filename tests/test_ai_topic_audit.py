@@ -143,7 +143,7 @@ def test_200_candidates_retry_and_three_stage_budget():
         calls.append(name)
         if name == 'topic_grouping':
             assert len(data['candidates']) == 200
-            result = {'groups': [{'members': ['c001'] if calls.count(name) == 1 else ['c001', 'c002']}]}
+            result = {'groups': [{'members': [] if calls.count(name) == 1 else ['c001', 'c002']}]}
             return httpx.Response(200, json=response(result, 22127 if calls.count(name) == 1 else 21000, 337))
         if name == 'topic_audit':
             assert len(data['groups']) == 1

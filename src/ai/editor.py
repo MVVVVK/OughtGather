@@ -137,7 +137,14 @@ class Budget:
                 self.report['last_response_status'] = 'completed'
                 try:
                     return validate(data)
-                except (ValueError, TypeError, KeyError):
+                except (ValueError, TypeError, KeyError) as exc:
+                    # Only fixed allowlisted codes, never provider text or IDs.
+                    safe_codes = {'invalid_groups_shape', 'too_many_groups', 'invalid_group_shape', 'invalid_group_size', 'unknown_candidate_id', 'duplicate_candidate_id',
+                                  'invalid_audit', 'invalid_split', 'unknown_group_id', 'duplicate_group_id',
+                                  'invalid_partition', 'candidate_not_in_group', 'missing_candidate_id',
+                                  'invalid_selections', 'invalid_selection', 'duplicate_selection'}
+                    code = str(exc) if type(exc) is ValueError else ''
+                    self.report['validation_error_category'] = code if code in safe_codes else 'other_validation_error'
                     self.report['last_attempt_error_category'] = 'local_validation'
                     self.report['last_error_response_status'] = 'completed'
                     if attempt:
@@ -221,10 +228,15 @@ def run(candidates, client=None):
               'max_articles_per_topic': 0, 'duplicate_candidates_grouped': 0, 'ai_recommended': [],
               'topic_groups': [], 'traditional_selected': [], 'agreement': [], 'ai_only': [], 'traditional_only': [],
               'failed_stage': None, 'last_attempt_error_category': None, 'last_response_status': 'not_received',
-              'last_error_response_status': None,
+              'last_error_response_status': None, 'validation_error_category': None,
               'retry_attempted': False, 'retry_blocked_reason': None, 'budget_limit_hit': None,
               'stage_api_calls': {'topic_grouping': 0, 'topic_audit': 0, 'topic_selection': 0}}
     if mode != 'shadow':
+        return report
+    if not candidates:
+        report.update(status='ok', fallback_reason='no_permitted_candidates',
+                      topic_grouping_status='not_needed', topic_audit_status='not_needed',
+                      topic_selection_status='not_needed', duration=round(time.monotonic()-started, 3))
         return report
     key = os.getenv('DEEPSEEK_API_KEY', '')
     if not key and client is None:

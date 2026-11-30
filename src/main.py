@@ -145,19 +145,37 @@ def _fetch_source_task(
     fetcher = None
     result = None
     try:
-        fetcher = get_fetcher(source, global_limit=global_limit)
+        from src.editorial.permissions import allowed
+        if not allowed(source, "personal_reading", "automated_collection", "storage", "rule_analysis"):
+            logger.warning("Source omitted: required use permissions are not explicitly granted")
+            raise PermissionError("source_permission_denied")
+        # Non-RSS plugins do not describe their network/model use; do not infer grants.
+        if source.type != "rss":
+            logger.warning("Non-RSS source omitted: processing permissions cannot be verified")
+            raise PermissionError("source_permission_denied")
+        fetch_source = copy.deepcopy(source)
+        if not allowed(source, "full_text_extraction"):
+            fetch_source.metadata["full_text"] = "N"
+        if os.getenv("FORMAL_EDITOR_MODE", "legacy") == "basic" and source.type == "rss":
+            # At most six accepted articles and eight attempts per RSS source.
+            fetch_source.metadata["limit"] = 6
+        fetcher = get_fetcher(fetch_source, global_limit=global_limit)
         snapshot_staged = False
 
         if fetcher.supports_two_phase:
             candidates = fetcher.fetch_list()
             if candidates is None:
                 logger.warning(f"fetch_list 返回 None，回退单阶段抓取: {source.src}")
-                if getattr(fetcher, "dedup_strategy", None) == "published":
-                    fetcher._single_phase_tracker = tracker
-                result = fetcher.fetch_with_retry()
-                report_hook = getattr(type(fetcher), "record_fallback_outcome", None)
-                if callable(report_hook):
-                    report_hook(fetcher, result)
+                if os.getenv("FORMAL_EDITOR_MODE", "legacy") == "basic" and source.type == "rss":
+                    # Avoid unbounded single-phase work when list acquisition fails.
+                    result = FetchResult(source=source, articles=[], success=False, error="RSS feed unavailable")
+                else:
+                    if getattr(fetcher, "dedup_strategy", None) == "published":
+                        fetcher._single_phase_tracker = tracker
+                    result = fetcher.fetch_with_retry()
+                    report_hook = getattr(type(fetcher), "record_fallback_outcome", None)
+                    if callable(report_hook):
+                        report_hook(fetcher, result)
             else:
                 source_key = tracker.make_source_key(source)
                 published_only = getattr(fetcher, "dedup_strategy", None) == "published"
@@ -206,7 +224,7 @@ def _fetch_source_task(
                         f"[两阶段(无去重)] {source.type} | {truncate_url(source.src, 40)}: "
                         f"{len(to_fetch)}/{len(candidates)} 篇待抓取"
                     )
-                if collector is not None and source.type == "rss":
+                if collector is not None and source.type == "rss" and allowed(source, "external_ai"):
                     try:
                         from urllib.parse import urlsplit
                         label = source.title or urlsplit(source.src).hostname or "RSS"
@@ -215,13 +233,28 @@ def _fetch_source_task(
                                           (source.metadata or {}).get("language"))
                     except Exception:
                         logger.warning("AI candidate observation unavailable")
+                legacy_order = {c.get("url"): i for i, c in enumerate(new_candidates) if c.get("url")}
+                preselect_error = None
+                if os.getenv("FORMAL_EDITOR_MODE", "legacy") == "basic" and source.type == "rss":
+                    try:
+                        from src.editorial.formal import preselect_candidates
+                        to_fetch = preselect_candidates(source, to_fetch, max_attempts=8)
+                        logger.info("Basic metadata selection: at most %d article attempts", len(to_fetch))
+                    except Exception as exc:
+                        preselect_error = type(exc).__name__
+                        logger.warning("Metadata preselection failed; reverting to legacy limits: %s", preselect_error)
+                        fetcher.source.metadata["limit"] = (source.metadata or {}).get("limit", global_limit)
+                        to_fetch = new_candidates[:8]
                 result = fetcher.fetch_items(to_fetch)
+                result._legacy_order = legacy_order
+                result._preselect_error = preselect_error
                 report_hook = getattr(type(fetcher), "record_candidate_outcomes", None)
                 if callable(report_hook):
                     report_hook(fetcher, result, candidates, new_candidates)
         else:
             result = fetcher.fetch_with_retry()
 
+        result.source = source
         if getattr(fetcher, "dedup_strategy", None) == "published":
             result.source_stats["commit_on_epub"] = True
         if (fetcher.dedup_enabled and getattr(fetcher, "dedup_strategy", None) != "published"
@@ -229,6 +262,8 @@ def _fetch_source_task(
             tracker.stage_source_snapshot(
                 tracker.make_source_key(source), [article.url for article in result.articles]
             )
+    except PermissionError:
+        result = FetchResult(source=source, articles=[], success=True)
     except Exception as e:
         logger.exception(f"抓取异常失败 {source.src}: {e}")
         result = FetchResult(source=source, articles=[], success=False, error=str(e))
@@ -395,6 +430,35 @@ def mark_epub_articles(results, tracker):
                     break
 
 
+def _legacy_editor_fallback(results, global_limit, capacity=18):
+    """Restore source order and per-source quotas after any basic editor failure."""
+    from src.editorial.permissions import allowed
+    from src.fetchers.quality import inspect
+    output, remaining = [], capacity
+    for result in results:
+        clone = copy.copy(result)
+        clone.articles = []
+        source = result.source
+        if remaining and source.type == 'rss' and result.success and allowed(
+                source, 'personal_reading', 'automated_collection', 'storage', 'rule_analysis'):
+            raw_limit = getattr(source, 'limit', None)
+            if raw_limit is None:
+                raw_limit = (source.metadata or {}).get('limit', global_limit)
+            limit = int(raw_limit) if str(raw_limit).isdigit() else int(global_limit)
+            order = getattr(result, '_legacy_order', {})
+            indexed = sorted(enumerate(result.articles), key=lambda p: (order.get(p[1].url, len(order) + p[0]), p[0]))
+            for _, article in indexed:
+                quality = article.metadata.get('quality', {}) if isinstance(article.metadata, dict) else {}
+                if quality.get('status') in ('failed', 'rejected') or not inspect(article.content)[0]:
+                    continue
+                if len(clone.articles) >= min(limit, remaining):
+                    break
+                clone.articles.append(article)
+            remaining -= len(clone.articles)
+        output.append(clone)
+    return output
+
+
 def has_new_content(results: List[FetchResult]) -> bool:
     """
     检查是否有新内容
@@ -433,6 +497,22 @@ def main(argv=None):
         log_stage(1, 5, "加载配置与初始化去重追踪器")
         config = load_config(args.config)
         logger.info(f"成功加载 {len(config.body)} 个内容源配置")
+        editor_mode = os.getenv("FORMAL_EDITOR_MODE", "legacy")
+        if editor_mode not in ("legacy", "basic"):
+            logger.warning("Invalid FORMAL_EDITOR_MODE; using legacy selection")
+            print("::warning::Invalid FORMAL_EDITOR_MODE; using legacy selection")
+            editor_mode = "legacy"
+        if editor_mode == "basic" and any(s.type != "rss" for s in config.body):
+            logger.warning("Basic editor supports RSS only; using legacy selection")
+            print("::warning::Basic editor supports RSS only; using legacy selection")
+            editor_mode = "legacy"
+        # Pass the effective mode to concurrent fetch tasks without changing configuration.
+        os.environ["FORMAL_EDITOR_MODE"] = editor_mode
+        from src.editorial.permissions import allowed
+        denied = sum(not allowed(source, "personal_reading", "automated_collection", "storage", "rule_analysis") for source in config.body)
+        if denied:
+            logger.warning("%s source(s) lack required permission: skipped; see docs/FORMAL_EDITOR.md", denied)
+            print(f"::warning::{denied} source(s) lack required permission and will be skipped; see docs/FORMAL_EDITOR.md")
         if args.test_mode:
             import tempfile
             test_dir = tempfile.TemporaryDirectory(prefix="oughtgather-test-")
@@ -448,6 +528,11 @@ def main(argv=None):
         # ------------------------------------------------------------------
         if args.fresh_start:
             log_stage(2, 5, "执行 Fresh Start 全量标记去重记录")
+            from src.editorial.permissions import allowed
+            if any(not allowed(source, "personal_reading", "automated_collection", "storage", "rule_analysis")
+                   or source.type != "rss"
+                   for source in config.body):
+                raise RuntimeError("Fresh Start denied: source permissions missing")
             tracker.clear(persist=False)
 
             fresh_results = _run_parallel_tasks(
@@ -511,6 +596,33 @@ def main(argv=None):
         log_stage(3, 5, "去重与内容过滤处理")
         processed_results = process_results(results, tracker)
         record_article_failures(processed_results, tracker)
+        if editor_mode == "basic":
+            import json
+            phase = "load"
+            try:
+                from src.editorial.formal import select
+                if any(getattr(result, "_preselect_error", None) for result in processed_results):
+                    raise RuntimeError("metadata_preselection_failed")
+                import math
+                phase = "config"
+                priorities = json.loads(os.getenv("FORMAL_EDITOR_PRIORITIES") or '{"BBC World":1,"The Guardian World":1,"Le Monde Une":1}')
+                if not isinstance(priorities, dict) or any(type(v) not in (int, float) or not math.isfinite(v) for v in priorities.values()):
+                    raise ValueError("invalid priorities")
+                phase = "selection"
+                processed_results = select(processed_results, priorities, capacity=18)
+            except Exception as exc:
+                # Never publish the expanded pool: reapply original per-source limits.
+                if any(getattr(result, "_preselect_error", None) for result in processed_results):
+                    reason = "metadata_preselection_failed"
+                elif phase == "config":
+                    reason = "invalid_editor_configuration"
+                elif phase == "load":
+                    reason = "editor_unavailable"
+                else:
+                    reason = "editor_error"
+                logger.warning("Basic editor fallback to legacy: %s", reason)
+                print(f"::warning::Basic editor fallback to legacy: {reason}")
+                processed_results = _legacy_editor_fallback(processed_results, config.limit, capacity=18)
 
         # Write both reports before EPUB generation or delivery.
         from src.quality_report import write_quality_reports
@@ -522,6 +634,9 @@ def main(argv=None):
             logger.info("未发现新文章内容，跳过 EPUB 生成。")
         else:
             epub_generator = EPUBGenerator(config)
+            if editor_mode == "basic":
+                # Existing EPUB generator accepts a per-instance image cap.
+                epub_generator.MAX_IMAGES_PER_RUN = 36
             epub_path = epub_generator.generate(processed_results, error_log, start_time=start_time)
             mark_epub_articles(processed_results, tracker)
             tracker.save()
