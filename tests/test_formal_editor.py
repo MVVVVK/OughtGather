@@ -76,11 +76,12 @@ def test_source_permission_blocks_fetch_before_network(tmp_path):
 def test_ai_send_rechecks_source_permission(tmp_path, monkeypatch):
     import json
     from src.ai.__main__ import main
+    from src.editorial.permissions import source_id
     source = src('Allowed')
     source.metadata['permissions']['external_ai'] = False
     monkeypatch.chdir(tmp_path)
     (tmp_path/'output').mkdir()
-    (tmp_path/'output/.ai-candidates.json').write_text(json.dumps([{'source_id':'unapproved','title':'private'}]))
+    (tmp_path/'output/.ai-candidates.json').write_text(json.dumps([{'source_id':source_id(source),'title':'private'}]))
     observed = []
     with patch('src.config.load_config', return_value=Config(TitleConfig('x'), [source])), \
          patch('src.ai.__main__.run', side_effect=lambda rows: observed.extend(rows) or {'mode':'off'}):
