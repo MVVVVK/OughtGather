@@ -152,7 +152,8 @@ def test_retention_and_older_retry_does_not_replace_latest(dav, tmp_path):
     with patch('src.uploader.webdav_uploader.get_now', return_value=datetime(2026, 11, 23)):
         assert uploader.upload_epub(str(book), edition(b'middle', '2026-11-21T063000'))
     assert server.files['/reader/news/latest.epub'] == b'newer'
-    assert '/reader/news/archive/' + old not in server.files
+    # A historical retry is not a new publication and must not clean up.
+    assert '/reader/news/archive/' + old in server.files
     assert '/reader/news/archive/keep-other.epub' in server.files
 
 
